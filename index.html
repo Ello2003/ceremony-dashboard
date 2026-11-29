@@ -1443,7 +1443,7 @@
   <div class="hero-inner">
     <div class="hero-top-row">
       <p class="eyebrow">Edinburgh, Scotland <span class="rule"></span> Six people <span class="rule"></span> One name</p>
-      <button class="version-badge" onclick="openChangelog()" title="Version history">v43</button>
+      <button class="version-badge" onclick="openChangelog()" title="Version history">v43.1</button>
     </div>
     <h1 class="hero-title">Graeme &amp; Rebecca</h1>
     <p class="hero-dates"><span>Travel 4 December</span><span>Ceremony <b>5 December</b></span></p>
@@ -1617,7 +1617,7 @@
       <div style="display:flex; gap:8px; flex-wrap:wrap; flex:none;">
         <button type="button" class="ghost" id="tl-organise-btn" onclick="toggleTlOrganise()">§ Organise sections</button>
         <button type="button" class="ghost" onclick="sortTimelineByTime()" title="Order stops by clock time within each day and section">⏱ Sort by time</button>
-        <button type="button" class="ghost" onclick="exportTimelinePDF()" title="Printable timeline in dashboard style">📄 Timeline PDF</button>
+        <button type="button" class="ghost" onclick="exportTimelinePDF()" title="Guest timeline PDF from Friday 17:00 onwards">📄 Guest timeline PDF</button>
         <button type="button" class="ghost" onclick="applyTimelineAddresses()" title="Append addresses for named Edinburgh places into stop notes">📍 Add place addresses</button>
       </div>
     </div>
@@ -2147,8 +2147,11 @@ function seedPhotoIdeas(){
 function uid(){ return Math.random().toString(36).slice(2,10); }
 
 /* ============================= VERSION HISTORY ============================= */
-const APP_VERSION = 'v43';
+const APP_VERSION = 'v43.1';
 const CHANGELOG = [
+  { version:'v43.1', date:'2026-11-29', notes:[
+    'Timeline PDF is guest-only: Friday from 17:00 onwards (earlier stops omitted)'
+  ]},
   { version:'v43', date:'2026-11-29', notes:[
     'Timeline: add addresses for named Edinburgh places into stop notes (button + PDF)'
   ]},
@@ -5246,7 +5249,7 @@ async function exportTimelinePDF(){
       doc.rect(0, 36, pageW, 3, 'F');
       H('normal', 8, parchment);
       text('GRAEME & REBECCA', mx, 22);
-      text('EDINBURGH  |  4-5 DECEMBER 2026', pageW - mx, 22, { align:'right' });
+      text('GUEST TIMELINE  |  FROM FRI 17:00', pageW - mx, 22, { align:'right' });
     } else {
       doc.setFillColor(...inkDark);
       doc.rect(0, 0, pageW, 8, 'F');
@@ -5261,7 +5264,7 @@ async function exportTimelinePDF(){
     doc.setLineWidth(0.8);
     doc.line(mx, pageH - 44, pageW - mx, pageH - 44);
     H('normal', 8, muted);
-    text('Trip timeline', mx, pageH - 24);
+    text('Guest timeline from Friday 17:00', mx, pageH - 24);
     text(String(pageNum), pageW - mx, pageH - 24, { align:'right' });
   };
 
@@ -5279,16 +5282,96 @@ async function exportTimelinePDF(){
     doc.line(x1, y, x2, y);
   };
 
-  const { dateOrder, byDate } = tlGroupByDate();
+  /* ---- Guest window: Friday from 17:00 onwards ---- */
+  const GUEST_FROM_MIN = 17 * 60; // 17:00
+
+  const isFridayDate = (dateStr) => {
+    const s = String(dateStr || '').toLowerCase().trim();
+    if(/\bfri(day)?\b/.test(s)) return true;
+    // Ceremony weekend 2026: Friday 4 Dec
+    if(/\b4\b/.test(s) && /dec/.test(s)) return true;
+    if(/^4\s*\/?\s*12\b/.test(s) || /^4\s*dec/.test(s)) return true;
+    if(/\b2026-12-04\b/.test(s) || /\b04\/?12\/?2026\b/.test(s)) return true;
+    return false;
+  };
+
+  const isSaturdayOrLater = (dateStr, dateOrder, idx) => {
+    if(isFridayDate(dateStr)) return false;
+    const s = String(dateStr || '').toLowerCase();
+    if(/\bsat(urday)?\b|\bsun(day)?\b/.test(s)) return true;
+    if(/\b5\b/.test(s) && /dec/.test(s)) return true; // 5 Dec ceremony day
+    if(/\b6\b/.test(s) && /dec/.test(s)) return true;
+    // Any day after the first Friday in order
+    const friIdx = dateOrder.findIndex(d => isFridayDate(d));
+    if(friIdx >= 0) return idx > friIdx;
+    // If no explicit Friday, treat first day as Friday-window day
+    return idx > 0;
+  };
+
+  const stopMinutes = (r) => {
+    try{
+      if(typeof tlTimeMinutes === 'function') return tlTimeMinutes(r && r.time);
+    }catch(e){}
+    const t = String((r && r.time) || '').trim();
+    if(!t) return null;
+    const m = t.match(/^(\d{1,2}):(\d{2})/);
+    if(!m) return null;
+    return parseInt(m[1],10) * 60 + parseInt(m[2],10);
+  };
+
+  const includeStop = (r, dateStr, dateIdx, dateOrder) => {
+    if(!r || r.type === 'section') return false;
+    const hasContent = !!(r.time || r.activity || r.notes);
+    if(!hasContent) return false;
+    if(isSaturdayOrLater(dateStr, dateOrder, dateIdx)) return true;
+    // Friday (or first day if no Friday label): only from 17:00
+    const mins = stopMinutes(r);
+    if(mins == null){
+      // No clock time: include only if activity/notes suggest evening guest events,
+      // otherwise omit from guest pack to avoid pre-17:00 prep leaking through
+      return false;
+    }
+    return mins >= GUEST_FROM_MIN;
+  };
+
+  const { dateOrder: rawOrder, byDate: rawByDate } = tlGroupByDate();
+  // Keep days from Friday onwards only
+  let friIdx = rawOrder.findIndex(d => isFridayDate(d));
+  if(friIdx < 0) friIdx = 0; // fallback: first day is the Friday window
+  const dateOrder = rawOrder.filter((_, idx) => idx >= friIdx);
+  const byDate = {};
+  dateOrder.forEach(d => { byDate[d] = rawByDate[d] || []; });
+
+  // Build filtered rows per day (sections kept if they lead into included stops)
+  const filteredByDate = {};
+  dateOrder.forEach((date, dateIdx) => {
+    const rows = byDate[date] || [];
+    const out = [];
+    let pendingSec = null;
+    rows.forEach(r => {
+      if(r && r.type === 'section'){
+        pendingSec = r;
+        return;
+      }
+      if(includeStop(r, date, dateIdx, dateOrder)){
+        if(pendingSec){ out.push(pendingSec); pendingSec = null; }
+        out.push(r);
+      }
+    });
+    // If a day has no stops after filter, omit the day entirely
+    if(out.some(r => r.type !== 'section')) filteredByDate[date] = out;
+  });
+  const guestDates = dateOrder.filter(d => filteredByDate[d] && filteredByDate[d].length);
+
   let stopCount = 0, sectionCount = 0;
-  dateOrder.forEach(d => {
-    (byDate[d] || []).forEach(r => {
+  guestDates.forEach(d => {
+    (filteredByDate[d] || []).forEach(r => {
       if(r && r.type === 'section') sectionCount++;
-      else if(r && (r.activity || r.time || r.notes)) stopCount++;
+      else stopCount++;
     });
   });
 
-  showToast('Building timeline PDF...', [], 6000);
+  showToast('Building guest timeline PDF (from Fri 17:00)...', [], 6000);
 
   // ===== COVER =====
   drawPageChrome(true);
@@ -5297,27 +5380,27 @@ async function exportTimelinePDF(){
   doc.setFillColor(...card);
   doc.setDrawColor(...line);
   doc.setLineWidth(0.6);
-  try{ doc.roundedRect(mx - 8, y - 24, contentW + 16, 220, 3, 3, 'FD'); }
-  catch(e){ doc.rect(mx - 8, y - 24, contentW + 16, 220, 'FD'); }
+  try{ doc.roundedRect(mx - 8, y - 24, contentW + 16, 240, 3, 3, 'FD'); }
+  catch(e){ doc.rect(mx - 8, y - 24, contentW + 16, 240, 'FD'); }
 
   H('bold', 9, goldDeep);
-  text('TRIP TIMELINE', pageW / 2, y, { align:'center' });
+  text('GUEST TIMELINE', pageW / 2, y, { align:'center' });
   y += 28;
   T('bold', 32, ink);
   text('Graeme & Rebecca', pageW / 2, y, { align:'center' });
   y += 22;
   T('normal', 12, holyrood);
-  text('Edinburgh  |  4-5 December 2026', pageW / 2, y, { align:'center' });
+  text('Edinburgh  |  From Friday 17:00', pageW / 2, y, { align:'center' });
   y += 16;
   rule(pageW / 2 - 28, pageW / 2 + 28, gold);
   y += 20;
   T('normal', 11, inkSoft);
-  linesOf('Day-by-day plan of stops, section headings and notes from the ceremony dashboard.', contentW * 0.8)
+  linesOf('Stops for guests from Friday 17:00 onwards. Earlier preparation is omitted from this pack.', contentW * 0.8)
     .forEach(ln => { text(ln, pageW / 2, y, { align:'center' }); y += 15; });
 
-  y = 360;
+  y = 380;
   const stats = [
-    { n: String(dateOrder.length), l: 'DAYS', c: holyrood },
+    { n: String(guestDates.length), l: 'DAYS', c: holyrood },
     { n: String(sectionCount), l: 'SECTIONS', c: heather },
     { n: String(stopCount), l: 'STOPS', c: sage }
   ];
@@ -5337,20 +5420,19 @@ async function exportTimelinePDF(){
   });
 
   // ===== DAYS =====
-  if(!dateOrder.length){
+  if(!guestDates.length){
     doc.addPage();
     drawPageChrome(false);
     y = 62;
     T('italic', 11, muted);
-    text('No timeline days on the board yet.', mx, y);
+    text('No guest stops from Friday 17:00 onwards yet.', mx, y);
   }
 
-  dateOrder.forEach((date, dayIdx) => {
+  guestDates.forEach((date, dayIdx) => {
     doc.addPage();
     drawPageChrome(false);
     y = 62;
 
-    // Day header
     H('bold', 9, goldDeep);
     text(String(dayIdx + 1).padStart(2, '0'), mx, y);
     y += 16;
@@ -5360,7 +5442,13 @@ async function exportTimelinePDF(){
     rule(mx, mx + 56, gold);
     y += 18;
 
-    const rows = byDate[date] || [];
+    if(isFridayDate(date) || dayIdx === 0){
+      H('normal', 9, rose);
+      text('From 17:00 (guest schedule)', mx, y);
+      y += 16;
+    }
+
+    const rows = filteredByDate[date] || [];
     let secNo = 0;
     let any = false;
 
@@ -5374,7 +5462,6 @@ async function exportTimelinePDF(){
         doc.setFillColor(...bc);
         try{ doc.roundedRect(mx, y - 12, contentW, 22, 2, 2, 'F'); }
         catch(e){ doc.rect(mx, y - 12, contentW, 22, 'F'); }
-        // gold left edge
         doc.setFillColor(...gold);
         doc.rect(mx, y - 12, 3, 22, 'F');
         H('bold', 10, parchment);
@@ -5388,18 +5475,12 @@ async function exportTimelinePDF(){
         return;
       }
 
-      // stop row
-      const hasContent = r && (r.time || r.activity || r.notes);
-      if(!hasContent) return;
       any = true;
       ensure(28);
-
-      // time chip
       const timeStr = r.time ? String(r.time) : '-';
       H('bold', 11, heather);
       text(timeStr, mx, y);
 
-      // activity
       T('bold', 12, ink);
       const actLines = linesOf(r.activity || '(untitled stop)', contentW - 70);
       actLines.forEach((ln, li) => {
@@ -5411,11 +5492,13 @@ async function exportTimelinePDF(){
 
       {
         let noteText = r.notes || '';
-        const addr = lookupPlaceAddress([r.activity, r.notes].filter(Boolean).join(' '));
-        if(addr && !notesAlreadyHaveAddress(noteText) && !String(noteText).toLowerCase().includes(addr.toLowerCase())){
-          noteText = noteText && String(noteText).trim() ? (String(noteText).trim() + '\nAddress: ' + addr) : ('Address: ' + addr);
-        } else if(addr && !String(noteText).toLowerCase().includes('address:') && !String(noteText).toLowerCase().includes(addr.toLowerCase())){
-          noteText = noteText && String(noteText).trim() ? (String(noteText).trim() + '\nAddress: ' + addr) : ('Address: ' + addr);
+        const addr = typeof lookupPlaceAddress === 'function'
+          ? lookupPlaceAddress([r.activity, r.notes].filter(Boolean).join(' '))
+          : null;
+        if(addr && typeof notesAlreadyHaveAddress === 'function'){
+          if(!notesAlreadyHaveAddress(noteText) && !String(noteText).toLowerCase().includes(addr.toLowerCase())){
+            noteText = noteText && String(noteText).trim() ? (String(noteText).trim() + '\\nAddress: ' + addr) : ('Address: ' + addr);
+          }
         }
         if(noteText){
           T('normal', 10, inkSoft);
@@ -5428,7 +5511,6 @@ async function exportTimelinePDF(){
         }
       }
 
-      // soft separator
       ensure(10);
       doc.setDrawColor(...line);
       doc.setLineWidth(0.4);
@@ -5438,22 +5520,21 @@ async function exportTimelinePDF(){
 
     if(!any){
       T('italic', 11, muted);
-      text('No stops on this day yet.', mx, y);
+      text('No guest stops on this day.', mx, y);
     }
   });
 
-  // Closing note on last page
   ensure(40);
   y += 8;
   rule(mx, mx + 40, gold);
   y += 16;
   T('normal', 10, muted);
-  linesOf('Prepared from the ceremony dashboard. Confirm the latest version with Graeme & Rebecca if plans change.', contentW)
+  linesOf('Guest pack: Friday from 17:00 onwards. Prepared from the ceremony dashboard.', contentW)
     .forEach(ln => { ensure(13); text(ln, mx, y); y += 13; });
 
   const blobUrl = doc.output('bloburl');
-  await openPdfViewer(blobUrl, 'Trip-Timeline-Graeme-Rebecca.pdf');
-  showToast('Timeline PDF ready', [], 3500);
+  await openPdfViewer(blobUrl, 'Guest-Timeline-from-Friday-1700.pdf');
+  showToast('Guest timeline PDF ready (from Fri 17:00)', [], 3500);
   }catch(err){
     console.error('exportTimelinePDF failed', err);
     alert('Timeline PDF failed: ' + (err && err.message ? err.message : String(err)));
