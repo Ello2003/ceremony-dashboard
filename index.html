@@ -1443,7 +1443,7 @@
   <div class="hero-inner">
     <div class="hero-top-row">
       <p class="eyebrow">Edinburgh, Scotland <span class="rule"></span> Six people <span class="rule"></span> One name</p>
-      <button class="version-badge" onclick="openChangelog()" title="Version history">v42.8</button>
+      <button class="version-badge" onclick="openChangelog()" title="Version history">v42.9</button>
     </div>
     <h1 class="hero-title">Graeme &amp; Rebecca</h1>
     <p class="hero-dates"><span>Travel 4 December</span><span>Ceremony <b>5 December</b></span></p>
@@ -1617,7 +1617,7 @@
       <div style="display:flex; gap:8px; flex-wrap:wrap; flex:none;">
         <button type="button" class="ghost" id="tl-organise-btn" onclick="toggleTlOrganise()">§ Organise sections</button>
         <button type="button" class="ghost" onclick="sortTimelineByTime()" title="Order stops by clock time within each day and section">⏱ Sort by time</button>
-        <button type="button" class="ghost" onclick="exportTimelinePDF()">📄 Export as PDF</button>
+        <button type="button" class="ghost" onclick="exportTimelinePDF()" title="Printable timeline in dashboard style">📄 Timeline PDF</button>
       </div>
     </div>
     <div id="timeline-container"></div>
@@ -2146,8 +2146,11 @@ function seedPhotoIdeas(){
 function uid(){ return Math.random().toString(36).slice(2,10); }
 
 /* ============================= VERSION HISTORY ============================= */
-const APP_VERSION = 'v42.8';
+const APP_VERSION = 'v42.9';
 const CHANGELOG = [
+  { version:'v42.9', date:'2026-11-29', notes:[
+    'Timeline PDF: full site styling (parchment, gold, holyrood) matching photographer pack'
+  ]},
   { version:'v42.8', date:'2026-11-26', notes:[
     'PDF shot list includes every confirmed location (e.g. Front Entrance) with notes, images and shots'
   ]},
@@ -5079,51 +5082,280 @@ document.getElementById('budget-body').addEventListener('drop', (e) => {
 }, false);
 
 /* ============================= TIMELINE ============================= */
-function exportTimelinePDF(){
-  if(typeof window.jspdf === 'undefined'){ alert("PDF library didn't load \u2014 check your connection and try again."); return; }
+async function exportTimelinePDF(){
+  try{
+  if(typeof window.jspdf === 'undefined' || !window.jspdf || !window.jspdf.jsPDF){
+    alert('PDF library did not load - check your connection and try again.');
+    return;
+  }
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ unit:'pt', format:'a4' });
-  const marginX = 48;
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const pageWidth = doc.internal.pageSize.getWidth();
-  let y = 56;
-  const checkPageBreak = (needed) => { if(y + needed > pageHeight - 48){ doc.addPage(); y = 56; } };
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.setTextColor(30);
-  doc.text('Trip Timeline', marginX, y); y += 10;
-  doc.setDrawColor(180); doc.setLineWidth(0.5); doc.line(marginX, y+6, pageWidth-marginX, y+6); y += 32;
-  const {dateOrder, byDate} = tlGroupByDate();
-  dateOrder.forEach(date => {
-    checkPageBreak(40);
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(40);
-    doc.text(date, marginX, y); y += 8; doc.setDrawColor(210); doc.line(marginX, y+4, pageWidth-marginX, y+4); y += 22;
-    let pdfSec = 0;
-    byDate[date].forEach(r => {
-      if(r.type === 'section'){
-        pdfSec++; checkPageBreak(60); y += 4;
-        doc.setFillColor(232, 240, 240); doc.rect(marginX - 6, y - 14, pageWidth - marginX*2 + 12, 22, 'F');
-        doc.setFillColor(198, 151, 90); doc.rect(marginX - 6, y - 14, 3, 22, 'F');
-        doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5); doc.setTextColor(46, 99, 103);
-        doc.text(`${pdfSec}   ${(r.title || 'Untitled section').toUpperCase()}`, marginX + 4, y); y += 20;
-        if(r.note){
-          doc.setFont('helvetica', 'italic'); doc.setFontSize(9.5); doc.setTextColor(100);
-          doc.splitTextToSize(r.note, pageWidth - marginX*2 - 10).forEach(line => { checkPageBreak(13); doc.text(line, marginX + 4, y); y += 13; });
-        }
-        y += 6; return;
-      }
-      checkPageBreak(36);
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(110, 90, 140);
-      doc.text(r.time || '\u2014', marginX, y);
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5); doc.setTextColor(30);
-      doc.text(r.activity || '(untitled)', marginX + 60, y); y += 15;
-      if(r.notes){
-        doc.setFont('helvetica', 'italic'); doc.setFontSize(9.5); doc.setTextColor(100);
-        doc.splitTextToSize(r.notes, pageWidth - marginX*2 - 60).forEach(line => { checkPageBreak(13); doc.text(line, marginX + 60, y); y += 13; });
-      }
-      y += 10;
+  const doc = new jsPDF({ unit:'pt', format:'a4', compress:false });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const mx = 48;
+  const contentW = pageW - mx * 2;
+
+  /* Site palette */
+  const parchment    = [246, 241, 233];
+  const parchmentDim = [237, 230, 216];
+  const card         = [255, 253, 249];
+  const ink          = [43, 42, 40];
+  const inkSoft      = [90, 86, 80];
+  const muted        = [120, 114, 106];
+  const line         = [210, 202, 190];
+  const gold         = [198, 151, 90];
+  const goldDeep     = [168, 122, 62];
+  const holyrood     = [46, 99, 103];
+  const heather      = [135, 120, 158];
+  const rose         = [176, 107, 69];
+  const sage         = [124, 133, 100];
+  const inkDark      = [32, 30, 28];
+
+  let y = 0;
+  let pageNum = 0;
+
+  const safe = (t) => String(t == null ? '' : t)
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u00b7/g, '|')
+    .replace(/\u2022/g, '-')
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, '');
+
+  const T = (style, size, color) => {
+    doc.setFont('times', style);
+    doc.setFontSize(size);
+    if(color) doc.setTextColor(...color);
+  };
+  const H = (style, size, color) => {
+    doc.setFont('helvetica', style);
+    doc.setFontSize(size);
+    if(color) doc.setTextColor(...color);
+  };
+  const text = (str, x, yy, opts) => {
+    try{ doc.text(safe(str), x, yy, opts || {}); }
+    catch(e){ try{ doc.text(String(str||'').replace(/[^\x20-\x7E]/g,''), x, yy, opts || {}); }catch(e2){} }
+  };
+  const linesOf = (str, w) => {
+    try{ return doc.splitTextToSize(safe(str), w); }
+    catch(e){ return [safe(str).slice(0, 80)]; }
+  };
+
+  const drawPageChrome = (isCover) => {
+    pageNum += 1;
+    doc.setFillColor(...parchment);
+    doc.rect(0, 0, pageW, pageH, 'F');
+    if(!isCover){
+      doc.setFillColor(...inkDark);
+      doc.rect(0, 0, pageW, 36, 'F');
+      doc.setFillColor(...gold);
+      doc.rect(0, 36, pageW, 3, 'F');
+      H('normal', 8, parchment);
+      text('GRAEME & REBECCA', mx, 22);
+      text('EDINBURGH  |  4-5 DECEMBER 2026', pageW - mx, 22, { align:'right' });
+    } else {
+      doc.setFillColor(...inkDark);
+      doc.rect(0, 0, pageW, 8, 'F');
+      doc.setFillColor(...gold);
+      doc.rect(0, 8, pageW, 3, 'F');
+      doc.setFillColor(...holyrood);
+      doc.rect(0, 11, pageW, 2, 'F');
+    }
+    doc.setFillColor(...parchmentDim);
+    doc.rect(0, pageH - 44, pageW, 44, 'F');
+    doc.setDrawColor(...gold);
+    doc.setLineWidth(0.8);
+    doc.line(mx, pageH - 44, pageW - mx, pageH - 44);
+    H('normal', 8, muted);
+    text('Trip timeline', mx, pageH - 24);
+    text(String(pageNum), pageW - mx, pageH - 24, { align:'right' });
+  };
+
+  const ensure = (need) => {
+    if(y + need > pageH - 58){
+      doc.addPage();
+      drawPageChrome(false);
+      y = 62;
+    }
+  };
+
+  const rule = (x1, x2, color) => {
+    doc.setDrawColor(...(color || gold));
+    doc.setLineWidth(0.9);
+    doc.line(x1, y, x2, y);
+  };
+
+  const { dateOrder, byDate } = tlGroupByDate();
+  let stopCount = 0, sectionCount = 0;
+  dateOrder.forEach(d => {
+    (byDate[d] || []).forEach(r => {
+      if(r && r.type === 'section') sectionCount++;
+      else if(r && (r.activity || r.time || r.notes)) stopCount++;
     });
-    y += 10;
   });
-  openPdfViewer(doc.output('bloburl'), 'Trip Timeline.pdf');
+
+  showToast('Building timeline PDF...', [], 6000);
+
+  // ===== COVER =====
+  drawPageChrome(true);
+  y = 110;
+
+  doc.setFillColor(...card);
+  doc.setDrawColor(...line);
+  doc.setLineWidth(0.6);
+  try{ doc.roundedRect(mx - 8, y - 24, contentW + 16, 220, 3, 3, 'FD'); }
+  catch(e){ doc.rect(mx - 8, y - 24, contentW + 16, 220, 'FD'); }
+
+  H('bold', 9, goldDeep);
+  text('TRIP TIMELINE', pageW / 2, y, { align:'center' });
+  y += 28;
+  T('bold', 32, ink);
+  text('Graeme & Rebecca', pageW / 2, y, { align:'center' });
+  y += 22;
+  T('normal', 12, holyrood);
+  text('Edinburgh  |  4-5 December 2026', pageW / 2, y, { align:'center' });
+  y += 16;
+  rule(pageW / 2 - 28, pageW / 2 + 28, gold);
+  y += 20;
+  T('normal', 11, inkSoft);
+  linesOf('Day-by-day plan of stops, section headings and notes from the ceremony dashboard.', contentW * 0.8)
+    .forEach(ln => { text(ln, pageW / 2, y, { align:'center' }); y += 15; });
+
+  y = 360;
+  const stats = [
+    { n: String(dateOrder.length), l: 'DAYS', c: holyrood },
+    { n: String(sectionCount), l: 'SECTIONS', c: heather },
+    { n: String(stopCount), l: 'STOPS', c: sage }
+  ];
+  const gap = 12;
+  const chipW = (contentW - gap * (stats.length - 1)) / stats.length;
+  stats.forEach((s, i) => {
+    const x = mx + i * (chipW + gap);
+    doc.setFillColor(...card);
+    doc.setDrawColor(...line);
+    try{ doc.roundedRect(x, y, chipW, 52, 3, 3, 'FD'); }catch(e){ doc.rect(x, y, chipW, 52, 'FD'); }
+    doc.setFillColor(...s.c);
+    doc.rect(x, y, chipW, 3, 'F');
+    T('bold', 18, s.c);
+    text(s.n, x + chipW / 2, y + 26, { align:'center' });
+    H('normal', 7.5, muted);
+    text(s.l, x + chipW / 2, y + 42, { align:'center' });
+  });
+
+  // ===== DAYS =====
+  if(!dateOrder.length){
+    doc.addPage();
+    drawPageChrome(false);
+    y = 62;
+    T('italic', 11, muted);
+    text('No timeline days on the board yet.', mx, y);
+  }
+
+  dateOrder.forEach((date, dayIdx) => {
+    doc.addPage();
+    drawPageChrome(false);
+    y = 62;
+
+    // Day header
+    H('bold', 9, goldDeep);
+    text(String(dayIdx + 1).padStart(2, '0'), mx, y);
+    y += 16;
+    T('bold', 20, ink);
+    text(date || 'Untitled day', mx, y);
+    y += 10;
+    rule(mx, mx + 56, gold);
+    y += 18;
+
+    const rows = byDate[date] || [];
+    let secNo = 0;
+    let any = false;
+
+    rows.forEach(r => {
+      if(r && r.type === 'section'){
+        any = true;
+        secNo++;
+        ensure(36);
+        const bandCols = [holyrood, heather, sage, rose];
+        const bc = bandCols[(secNo - 1) % bandCols.length];
+        doc.setFillColor(...bc);
+        try{ doc.roundedRect(mx, y - 12, contentW, 22, 2, 2, 'F'); }
+        catch(e){ doc.rect(mx, y - 12, contentW, 22, 'F'); }
+        // gold left edge
+        doc.setFillColor(...gold);
+        doc.rect(mx, y - 12, 3, 22, 'F');
+        H('bold', 10, parchment);
+        text(String(secNo).padStart(2, '0') + '   ' + (r.title || 'Untitled section').toUpperCase(), mx + 12, y + 2);
+        y += 24;
+        if(r.note){
+          T('italic', 10, muted);
+          linesOf(r.note, contentW - 8).forEach(ln => { ensure(13); text(ln, mx + 4, y); y += 13; });
+          y += 6;
+        }
+        return;
+      }
+
+      // stop row
+      const hasContent = r && (r.time || r.activity || r.notes);
+      if(!hasContent) return;
+      any = true;
+      ensure(28);
+
+      // time chip
+      const timeStr = r.time ? String(r.time) : '-';
+      H('bold', 11, heather);
+      text(timeStr, mx, y);
+
+      // activity
+      T('bold', 12, ink);
+      const actLines = linesOf(r.activity || '(untitled stop)', contentW - 70);
+      actLines.forEach((ln, li) => {
+        if(li) ensure(14);
+        text(ln, mx + 64, y);
+        if(li < actLines.length - 1) y += 14;
+      });
+      y += 14;
+
+      if(r.notes){
+        T('normal', 10, inkSoft);
+        linesOf(r.notes, contentW - 70).forEach(ln => {
+          ensure(13);
+          text(ln, mx + 64, y);
+          y += 13;
+        });
+        y += 4;
+      }
+
+      // soft separator
+      ensure(10);
+      doc.setDrawColor(...line);
+      doc.setLineWidth(0.4);
+      doc.line(mx + 64, y, pageW - mx, y);
+      y += 12;
+    });
+
+    if(!any){
+      T('italic', 11, muted);
+      text('No stops on this day yet.', mx, y);
+    }
+  });
+
+  // Closing note on last page
+  ensure(40);
+  y += 8;
+  rule(mx, mx + 40, gold);
+  y += 16;
+  T('normal', 10, muted);
+  linesOf('Prepared from the ceremony dashboard. Confirm the latest version with Graeme & Rebecca if plans change.', contentW)
+    .forEach(ln => { ensure(13); text(ln, mx, y); y += 13; });
+
+  const blobUrl = doc.output('bloburl');
+  await openPdfViewer(blobUrl, 'Trip-Timeline-Graeme-Rebecca.pdf');
+  showToast('Timeline PDF ready', [], 3500);
+  }catch(err){
+    console.error('exportTimelinePDF failed', err);
+    alert('Timeline PDF failed: ' + (err && err.message ? err.message : String(err)));
+    try{ showToast('Timeline PDF failed', [], 4000); }catch(e){}
+  }
 }
 
 async function exportPhotographerPDF(){
