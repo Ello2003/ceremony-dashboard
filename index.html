@@ -1443,7 +1443,7 @@
   <div class="hero-inner">
     <div class="hero-top-row">
       <p class="eyebrow">Edinburgh, Scotland <span class="rule"></span> Six people <span class="rule"></span> One name</p>
-      <button class="version-badge" onclick="openChangelog()" title="Version history">v42.9</button>
+      <button class="version-badge" onclick="openChangelog()" title="Version history">v43</button>
     </div>
     <h1 class="hero-title">Graeme &amp; Rebecca</h1>
     <p class="hero-dates"><span>Travel 4 December</span><span>Ceremony <b>5 December</b></span></p>
@@ -1618,6 +1618,7 @@
         <button type="button" class="ghost" id="tl-organise-btn" onclick="toggleTlOrganise()">§ Organise sections</button>
         <button type="button" class="ghost" onclick="sortTimelineByTime()" title="Order stops by clock time within each day and section">⏱ Sort by time</button>
         <button type="button" class="ghost" onclick="exportTimelinePDF()" title="Printable timeline in dashboard style">📄 Timeline PDF</button>
+        <button type="button" class="ghost" onclick="applyTimelineAddresses()" title="Append addresses for named Edinburgh places into stop notes">📍 Add place addresses</button>
       </div>
     </div>
     <div id="timeline-container"></div>
@@ -2146,8 +2147,11 @@ function seedPhotoIdeas(){
 function uid(){ return Math.random().toString(36).slice(2,10); }
 
 /* ============================= VERSION HISTORY ============================= */
-const APP_VERSION = 'v42.9';
+const APP_VERSION = 'v43';
 const CHANGELOG = [
+  { version:'v43', date:'2026-11-29', notes:[
+    'Timeline: add addresses for named Edinburgh places into stop notes (button + PDF)'
+  ]},
   { version:'v42.9', date:'2026-11-29', notes:[
     'Timeline PDF: full site styling (parchment, gold, holyrood) matching photographer pack'
   ]},
@@ -5082,6 +5086,96 @@ document.getElementById('budget-body').addEventListener('drop', (e) => {
 }, false);
 
 /* ============================= TIMELINE ============================= */
+
+/* Edinburgh place addresses for timeline enrichment */
+const PLACE_ADDRESSES = [
+  { keys: ["arthur's seat", 'arthurs seat', 'arthur seat'], address: "Holyrood Park, Edinburgh EH8 8HG" },
+  { keys: ['calton hill', 'calton'], address: 'Calton Hill, Edinburgh EH7 5AA' },
+  { keys: ['royal mile', 'high street'], address: 'Royal Mile (High Street), Edinburgh EH1' },
+  { keys: ['victoria street'], address: 'Victoria Street, Edinburgh EH1 2EX' },
+  { keys: ['dean village', 'dean path'], address: 'Dean Path, Dean Village, Edinburgh EH4 3AY' },
+  { keys: ['greyfriars', 'grey friars'], address: 'Greyfriars Kirkyard, Greyfriars Place, Edinburgh EH1 2QQ' },
+  { keys: ['edinburgh castle', 'the castle', 'castle esplanade', 'castlehill'], address: 'Edinburgh Castle, Castlehill, Edinburgh EH1 2NG' },
+  { keys: ['holyrood palace', 'palace of holyroodhouse', 'holyroodhouse', 'holyrood'], address: 'Palace of Holyroodhouse, Canongate, Edinburgh EH8 8DX' },
+  { keys: ['scottish parliament', 'parliament'], address: 'Scottish Parliament, Edinburgh EH99 1SP' },
+  { keys: ['national museum', 'museum of scotland', 'chambers street'], address: 'National Museum of Scotland, Chambers Street, Edinburgh EH1 1JF' },
+  { keys: ['stockbridge'], address: 'Stockbridge, Edinburgh EH3' },
+  { keys: ['princes street gardens', "prince's street gardens", 'princes street'], address: 'Princes Street Gardens, Edinburgh EH2' },
+  { keys: ['the vennel', 'vennel'], address: 'The Vennel, off Grassmarket, Edinburgh EH1' },
+  { keys: ['circus lane'], address: 'Circus Lane, Edinburgh EH3 6SU' },
+  { keys: ['grassmarket'], address: 'Grassmarket, Edinburgh EH1 2HS' },
+  { keys: ['water of leith'], address: 'Water of Leith Walkway, Edinburgh' },
+  { keys: ['cockburn street'], address: 'Cockburn Street, Edinburgh EH1' },
+  { keys: ['regent road'], address: 'Regent Road, Edinburgh EH7' },
+  { keys: ['carlton', 'carlton terrace'], address: 'Carlton Terrace / Calton Hill area, Edinburgh EH7' },
+  { keys: ['st giles', "st. giles", 'st giles cathedral'], address: "St Giles' Cathedral, High Street, Edinburgh EH1 1RE" },
+  { keys: ['signet library'], address: 'The Signet Library, Parliament Square, Edinburgh EH1 1RF' },
+  { keys: ['city chambers'], address: 'City Chambers, 253 High Street, Edinburgh EH1 1YJ' },
+  { keys: ['dynamic earth'], address: 'Dynamic Earth, Holyrood Road, Edinburgh EH8 8AS' },
+  { keys: ['meadows', 'the meadows'], address: 'The Meadows, Edinburgh EH9' },
+  { keys: ['bruntsfield'], address: 'Bruntsfield Links, Edinburgh EH10' },
+  { keys: ['new town'], address: 'Edinburgh New Town, Edinburgh EH2/EH3' },
+  { keys: ['old town'], address: 'Edinburgh Old Town, Edinburgh EH1' },
+  { keys: ['leith'], address: 'Leith, Edinburgh EH6' },
+  { keys: ['portobello'], address: 'Portobello Beach, Edinburgh EH15' },
+  { keys: ['front entrance', 'front door', 'main entrance'], address: null } // matched via photo locations if named
+];
+
+function lookupPlaceAddress(text){
+  const hay = String(text || '').toLowerCase();
+  if(!hay.trim()) return null;
+  // Prefer photo locations with a matching name + link/notes containing postcode-like info
+  for(const loc of (STATE.photoLocations || [])){
+    const n = String(loc.name || '').toLowerCase();
+    if(n && hay.includes(n) && n.length >= 3){
+      // Use structured fields when present
+      if(loc.address) return String(loc.address).trim();
+      // Distance field sometimes holds travel/address hints - only use if it looks like an address
+      const d = String(loc.distance || '').trim();
+      if(/\\bEH\\d/i.test(d) || /\\bstreet\\b|\\broad\\b|\\blane\\b|\\bplace\\b|\\bpark\\b/i.test(d)) return d;
+    }
+  }
+  for(const entry of PLACE_ADDRESSES){
+    if(!entry.address) continue;
+    if(entry.keys.some(k => hay.includes(k))) return entry.address;
+  }
+  return null;
+}
+
+function notesAlreadyHaveAddress(notes){
+  const n = String(notes || '');
+  return /\\baddress\\s*:/i.test(n) || /\\bEH\\d{1,2}\\s*[0-9]?[A-Z]{0,2}\\b/i.test(n);
+}
+
+/** Append addresses for named places into timeline stop notes. Returns count updated. */
+function enrichTimelineNotesWithAddresses(opts){
+  const persist = !opts || opts.persist !== false;
+  let updated = 0;
+  (STATE.timeline || []).forEach(row => {
+    if(!row || row.type === 'section') return;
+    const blob = [row.activity, row.notes].filter(Boolean).join(' ');
+    const addr = lookupPlaceAddress(blob);
+    if(!addr) return;
+    if(notesAlreadyHaveAddress(row.notes)){
+      // If address line missing this specific address, still skip to avoid duplicates
+      if(String(row.notes).toLowerCase().includes(addr.toLowerCase())) return;
+    }
+    const line = 'Address: ' + addr;
+    row.notes = row.notes && String(row.notes).trim() ? (String(row.notes).trim() + '\\n' + line) : line;
+    updated++;
+  });
+  if(updated && persist){
+    scheduleSave('timeline');
+    try{ renderTimeline(); }catch(e){}
+  }
+  return updated;
+}
+
+function applyTimelineAddresses(){
+  const n = enrichTimelineNotesWithAddresses({ persist:true });
+  showToast(n ? ('Added addresses to ' + n + ' stop' + (n===1?'':'s')) : 'No matching place names found to address', [], 3500);
+}
+
 async function exportTimelinePDF(){
   try{
   if(typeof window.jspdf === 'undefined' || !window.jspdf || !window.jspdf.jsPDF){
@@ -5315,14 +5409,23 @@ async function exportTimelinePDF(){
       });
       y += 14;
 
-      if(r.notes){
-        T('normal', 10, inkSoft);
-        linesOf(r.notes, contentW - 70).forEach(ln => {
-          ensure(13);
-          text(ln, mx + 64, y);
-          y += 13;
-        });
-        y += 4;
+      {
+        let noteText = r.notes || '';
+        const addr = lookupPlaceAddress([r.activity, r.notes].filter(Boolean).join(' '));
+        if(addr && !notesAlreadyHaveAddress(noteText) && !String(noteText).toLowerCase().includes(addr.toLowerCase())){
+          noteText = noteText && String(noteText).trim() ? (String(noteText).trim() + '\nAddress: ' + addr) : ('Address: ' + addr);
+        } else if(addr && !String(noteText).toLowerCase().includes('address:') && !String(noteText).toLowerCase().includes(addr.toLowerCase())){
+          noteText = noteText && String(noteText).trim() ? (String(noteText).trim() + '\nAddress: ' + addr) : ('Address: ' + addr);
+        }
+        if(noteText){
+          T('normal', 10, inkSoft);
+          linesOf(noteText, contentW - 70).forEach(ln => {
+            ensure(13);
+            text(ln, mx + 64, y);
+            y += 13;
+          });
+          y += 4;
+        }
       }
 
       // soft separator
